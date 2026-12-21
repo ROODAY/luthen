@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 import pexpect
 
@@ -64,7 +65,7 @@ def age_decrypt(ciphertext, out_path, passphrase):
         fail(f"age -d exited {child.exitstatus}: {child.before!r}")
 
 
-def run_case(label, luthen_cmd, seal_args, holders, root):
+def run_case(label, luthen_cmd, seal_args, holders, root, ciphertext=None, padded=False):
     case_dir = os.path.join(root, label)
     os.makedirs(case_dir)
     input_path = os.path.join(case_dir, "input")
@@ -72,7 +73,7 @@ def run_case(label, luthen_cmd, seal_args, holders, root):
         f.write(os.urandom(64 * 1024))
     bundles = os.path.join(case_dir, "luthen-input")
     proc = subprocess.run(
-        luthen_cmd + ["seal", input_path, "--out", bundles] + seal_args,
+        luthen_cmd + ["seal", input_path, "--name", "input", "--out", bundles] + seal_args,
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
@@ -80,9 +81,17 @@ def run_case(label, luthen_cmd, seal_args, holders, root):
     mnemonics = [read_words(os.path.join(bundles, h)) for h in holders]
     secret = shamir_recover(mnemonics)
     out_path = os.path.join(case_dir, "out")
-    age_decrypt(os.path.join(bundles, holders[0], "input.age"), out_path, secret)
-    with open(input_path, "rb") as a, open(out_path, "rb") as b:
-        if a.read() != b.read():
+    age_decrypt(os.path.join(bundles, ciphertext or f"{holders[0]}/input.age"), out_path, secret)
+    if padded:
+        with zipfile.ZipFile(out_path) as z:
+            if z.testzip() is not None:
+                fail(f"[{label}] padded zip is damaged")
+            recovered = z.read("input")
+    else:
+        with open(out_path, "rb") as f:
+            recovered = f.read()
+    with open(input_path, "rb") as f:
+        if f.read() != recovered:
             fail(f"[{label}] decrypted output differs from input")
     print(f"ok: {label}")
 
@@ -101,6 +110,12 @@ def main():
             "groups", luthen_cmd,
             ["--group-threshold", "2", "--group", "1/1", "--group", "3/5"],
             ["group-1-share-1", "group-2-share-1", "group-2-share-3", "group-2-share-5"], root,
+        )
+        run_case(
+            "padded-separate", luthen_cmd,
+            ["--shares", "3", "--threshold", "2", "--pad", "--separate-ciphertext"],
+            ["share-1", "share-3"], root,
+            ciphertext="encrypted-file/input.zip.age", padded=True,
         )
     print("interop: all cases passed")
 

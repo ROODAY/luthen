@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Decrypter } from "age-encryption";
 import { LuthenError } from "../../src/core/errors";
-import { describePosition, flat, totalShares, validateScheme, type Scheme } from "../../src/core/scheme";
+import { describePosition, flat, singleShareOpens, totalShares, validateScheme, type Scheme } from "../../src/core/scheme";
 import { combineMnemonics } from "../../src/core/slip39/index";
 import { decodeMnemonic, encodeMnemonic } from "../../src/core/slip39/mnemonic";
 import { open, progress, progressLine, rotationSubsets, seal, verify, type RotationGroup } from "../../src/core/vault";
@@ -192,6 +192,17 @@ test("describePosition flat and groups strings", () => {
     "Group 2, member 1 of 5 · 3 of 5 needed from this group · 2 of 2 groups needed",
   );
   expect(totalShares(scheme)).toBe(6);
+});
+
+test("singleShareOpens finds every scheme one share can open", () => {
+  const one = { threshold: 1, count: 1 };
+  const many = { threshold: 2, count: 3 };
+  expect(singleShareOpens(flat(1, 1))).toBe(true);
+  expect(singleShareOpens(flat(1, 3))).toBe(true);
+  expect(singleShareOpens({ groupThreshold: 1, groups: [many, one] })).toBe(true);
+  expect(singleShareOpens(flat(2, 3))).toBe(false);
+  expect(singleShareOpens({ groupThreshold: 1, groups: [many, many] })).toBe(false);
+  expect(singleShareOpens({ groupThreshold: 2, groups: [one, one] })).toBe(false);
 });
 
 test("validateScheme rejects threshold > shares, 0, >16", () => {

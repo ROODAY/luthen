@@ -41,6 +41,11 @@ export function validateScheme(s: Scheme): void {
   });
 }
 
+/** Whether one share on its own meets the scheme, so a folder holding it and the encrypted file opens itself. */
+export function singleShareOpens(s: Scheme): boolean {
+  return s.groupThreshold === 1 && s.groups.some((g) => g.threshold === 1);
+}
+
 export function totalShares(s: Scheme): number {
   return s.groups.reduce((sum, g) => sum + g.count, 0);
 }

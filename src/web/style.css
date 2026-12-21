@@ -148,6 +148,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .mode { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 8px; }
 .mode label { cursor: pointer; }
 
+.check { margin: 8px 0; }
+.check label { cursor: pointer; }
+.panel .check .hint { margin: 0 0 0 1.5rem; }
+
 .hint { color: var(--muted); font-size: 0.875rem; }
 .msg { color: var(--danger); }
 .status { font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
