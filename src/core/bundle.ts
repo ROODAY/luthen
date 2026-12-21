@@ -5,6 +5,12 @@ import type { Sealed } from "./vault";
 
 export const NAME_RE = /^[A-Za-z0-9._-]+$/;
 
+/** Default bundle name: every holder sees it, so it says nothing about the contents. */
+export const DEFAULT_NAME = "vault";
+
+/** Folder for the encrypted file when it is kept apart from the shares. */
+export const CIPHERTEXT_DIR = "encrypted-file";
+
 /** Share label -> file name -> contents. */
 export type BundleFiles = Record<string, Record<string, Uint8Array | string>>;
 
@@ -23,10 +29,14 @@ export function defaultLabels(scheme: Scheme, flat: boolean): string[] {
 }
 
 /** Returns what is wrong with the labels (worded without a flag name), or undefined if they are fine. */
-export function checkLabels(labels: string[], total: number): string | undefined {
+export function checkLabels(labels: string[], total: number, separate = false): string | undefined {
   if (labels.length !== total) return `needs exactly ${total} names, got ${labels.length}`;
   if (!labels.every((n) => NAME_RE.test(n))) return "may only use letters, digits, '.', '_' and '-'";
   if (new Set(labels).size !== total) return "must be unique";
+  // Compared without case: on Windows and macOS the two would be the same folder.
+  if (separate && labels.some((n) => n.toLowerCase() === CIPHERTEXT_DIR)) {
+    return `can't include "${CIPHERTEXT_DIR}", which is the encrypted file's folder`;
+  }
   return undefined;
 }
 
@@ -37,6 +47,10 @@ export interface BundleOptions {
   schemeSummary: string;
   created: Date;
   version: string;
+  /** The encrypted contents are a zip made by `padToZip`. */
+  padded?: boolean;
+  /** Put the encrypted file in `CIPHERTEXT_DIR` instead of in every share's folder. */
+  separate?: boolean;
 }
 
 export function bundleFiles(o: BundleOptions): BundleFiles {
@@ -46,6 +60,8 @@ export function bundleFiles(o: BundleOptions): BundleFiles {
     schemeSummary: o.schemeSummary,
     identifier: o.sealed.identifier,
     version: o.version,
+    padded: o.padded,
+    separate: o.separate,
   });
   const wordlist = renderWordlist();
   const files: BundleFiles = {};
@@ -61,9 +77,10 @@ export function bundleFiles(o: BundleOptions): BundleFiles {
         mnemonic: s.mnemonic,
       }),
       "RECOVERY.md": recovery,
-      [fileName]: o.sealed.ciphertext,
+      ...(o.separate ? {} : { [fileName]: o.sealed.ciphertext }),
       "slip39-wordlist.txt": wordlist,
     };
   });
+  if (o.separate) files[CIPHERTEXT_DIR] = { "RECOVERY.md": recovery, [fileName]: o.sealed.ciphertext };
   return files;
 }

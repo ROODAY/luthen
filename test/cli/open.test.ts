@@ -34,8 +34,8 @@ beforeAll(async () => {
   other = mkdtempSync(join(tmpdir(), "luthen-open-fx2-"));
   writeFileSync(join(fixture, "secret.txt"), PLAINTEXT);
   writeFileSync(join(other, "secret.txt"), PLAINTEXT);
-  await runIn(fixture, ["seal", "secret.txt", "--shares", "3", "--threshold", "3", "--out", "o"]);
-  await runIn(other, ["seal", "secret.txt", "--shares", "3", "--threshold", "3", "--out", "o"]);
+  await runIn(fixture, ["seal", "secret.txt", "--name", "secret.txt", "--shares", "3", "--threshold", "3", "--out", "o"]);
+  await runIn(other, ["seal", "secret.txt", "--name", "secret.txt", "--shares", "3", "--threshold", "3", "--out", "o"]);
 }, 120_000);
 afterAll(() => {
   rmSync(fixture, { recursive: true, force: true });
@@ -78,7 +78,7 @@ test("open -o - writes a large binary file byte-for-byte to a slow reader", asyn
   const input = new Uint8Array(4 * 1024 * 1024);
   for (let i = 0; i < input.length; i += 65536) crypto.getRandomValues(input.subarray(i, i + 65536));
   writeFileSync(join(dir, "big.bin"), input);
-  expect((await run(["seal", "big.bin", "--shares", "2", "--threshold", "2", "--out", "o"])).code).toBe(0);
+  expect((await run(["seal", "big.bin", "--name", "big.bin", "--shares", "2", "--threshold", "2", "--out", "o"])).code).toBe(0);
   const s = (n: number) => join(dir, "o", `share-${n}`, "share.txt");
   // Read slowly so the pipe fills and the CLI's write is still pending when it would zero the buffer.
   const p = Bun.spawn([...CLI, "open", join(dir, "o", "share-1", "big.bin.age"), "-s", s(1), "-s", s(2), "-o", "-"], {
@@ -98,7 +98,7 @@ test("open -o - writes a large binary file byte-for-byte to a slow reader", asyn
 
 test("open -o - into a reader that closes early exits 0 quietly, like `| head`", async () => {
   writeFileSync(join(dir, "big.bin"), new Uint8Array(4 * 1024 * 1024));
-  expect((await run(["seal", "big.bin", "--shares", "2", "--threshold", "2", "--out", "o"])).code).toBe(0);
+  expect((await run(["seal", "big.bin", "--name", "big.bin", "--shares", "2", "--threshold", "2", "--out", "o"])).code).toBe(0);
   const s = (n: number) => join(dir, "o", `share-${n}`, "share.txt");
   const p = Bun.spawn([...CLI, "open", join(dir, "o", "share-1", "big.bin.age"), "-s", s(1), "-s", s(2), "-o", "-"], {
     cwd: dir,

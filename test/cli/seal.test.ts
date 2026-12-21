@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { unzipFiles } from "../../src/core/zip";
 import { CLI } from "./cli";
 
 const T = 60_000;
@@ -25,7 +26,7 @@ async function run(args: string[], stdin?: string) {
   return { out, err, code };
 }
 
-const BUNDLE_FILES = ["RECOVERY.md", "secret.txt.age", "share.txt", "slip39-wordlist.txt"];
+const BUNDLE_FILES = ["RECOVERY.md", "share.txt", "slip39-wordlist.txt", "vault.age"];
 
 function secretFile(): string {
   const f = join(dir, "secret.txt");
@@ -42,7 +43,7 @@ test("seal 3-of-5 writes 5 bundles with the 4 files; .age identical across bundl
   const ages = new Set<string>();
   for (const b of bundles) {
     expect(readdirSync(join(dir, "o", b)).sort()).toEqual(BUNDLE_FILES);
-    ages.add(readFileSync(join(dir, "o", b, "secret.txt.age")).toString("hex"));
+    ages.add(readFileSync(join(dir, "o", b, "vault.age")).toString("hex"));
   }
   expect(ages.size).toBe(1);
   expect(r.out).toContain("untouched");
@@ -100,14 +101,67 @@ test("existing --out dir → exit 1 before the input is read", async () => {
   expect(readdirSync(dir).sort()).toEqual(before);
 }, T);
 
-test("input name unusable as bundle name → exit 2 naming the real cause", async () => {
+test("the input's name appears nowhere in the bundle by default; --name overrides", async () => {
   const f = join(dir, "My Passwords.kdbx");
   writeFileSync(f, "x");
   const r = await run(["seal", f, "--shares", "2", "--threshold", "2"]);
-  expect(r.code).toBe(2);
-  expect(r.err).toContain('input file name "My Passwords.kdbx"');
-  expect(r.err).toContain("--name");
-});
+  expect(r.code).toBe(0);
+  expect(r.out).toContain('recovered as "vault"');
+  const share = join(dir, "luthen-vault", "share-1");
+  expect(readdirSync(share).sort()).toEqual(BUNDLE_FILES);
+  for (const n of BUNDLE_FILES) expect(readFileSync(join(share, n), "latin1")).not.toContain("Passwords");
+  const named = await run(["seal", f, "--shares", "2", "--threshold", "2", "--name", "pw.kdbx", "--out", "o"]);
+  expect(named.code).toBe(0);
+  expect(existsSync(join(dir, "o", "share-1", "pw.kdbx.age"))).toBe(true);
+  const bad = await run(["seal", f, "--shares", "2", "--threshold", "2", "--name", "a b", "--out", "o2"]);
+  expect(bad.code).toBe(2);
+  expect(bad.err).toContain("--name");
+}, T);
+
+test("a scheme one share can open needs --allow-single-share", async () => {
+  const f = secretFile();
+  for (const scheme of [
+    ["--shares", "3", "--threshold", "1"],
+    ["--group-threshold", "1", "--group", "1/1", "--group", "2/3"],
+  ]) {
+    const r = await run(["seal", f, ...scheme, "--out", "o"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--allow-single-share");
+    expect(readdirSync(dir)).toEqual(["secret.txt"]);
+  }
+  expect((await run(["seal", f, "--shares", "3", "--threshold", "1", "--allow-single-share", "--out", "o"])).code).toBe(0);
+}, T);
+
+test("--separate-ciphertext keeps the .age file out of every share folder", async () => {
+  const f = secretFile();
+  const r = await run(["seal", f, "--shares", "2", "--threshold", "2", "--separate-ciphertext", "--out", "o"]);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("back it up");
+  expect(readdirSync(join(dir, "o")).sort()).toEqual(["encrypted-file", "share-1", "share-2"]);
+  expect(readdirSync(join(dir, "o", "share-1")).sort()).toEqual(["RECOVERY.md", "share.txt", "slip39-wordlist.txt"]);
+  expect(readdirSync(join(dir, "o", "encrypted-file")).sort()).toEqual(["RECOVERY.md", "vault.age"]);
+  const clash = ["--names", "a,encrypted-file", "--separate-ciphertext", "--out", "o2"];
+  expect((await run(["seal", f, "--shares", "2", "--threshold", "2", ...clash])).code).toBe(2);
+}, T);
+
+test("--pad with --separate-ciphertext: same size for different files, and open recovers the original", async () => {
+  const sizes = new Set<number>();
+  for (const [i, text] of ["short", "x".repeat(5000)].entries()) {
+    const f = join(dir, `in ${i}.txt`);
+    writeFileSync(f, text);
+    const o = `o${i}`;
+    const s = ["seal", f, "--shares", "2", "--threshold", "2", "--pad", "--separate-ciphertext", "--out", o];
+    expect((await run(s)).code).toBe(0);
+    const age = join(dir, o, "encrypted-file", "vault.zip.age");
+    sizes.add(statSync(age).size);
+    const shares = ["-s", join(dir, o, "share-1", "share.txt"), "-s", join(dir, o, "share-2", "share.txt")];
+    expect((await run(["open", age, ...shares, "-o", `out${i}.zip`])).code).toBe(0);
+    const files = unzipFiles(new Uint8Array(readFileSync(join(dir, `out${i}.zip`))));
+    expect(files.map((e) => e.path)).toEqual([`in ${i}.txt`, "luthen-padding"]);
+    expect(new TextDecoder().decode(files[0]!.bytes)).toBe(text);
+  }
+  expect(sizes.size).toBe(1);
+}, T);
 
 test("--threshold 6 --shares 5 → exit 2 with message", async () => {
   const f = secretFile();
@@ -149,7 +203,7 @@ test("--shred --yes removes input after bundles exist", async () => {
   const r = await run(["seal", f, "--shares", "2", "--threshold", "2", "--out", "o", "--shred", "--yes"]);
   expect(r.code).toBe(0);
   expect(existsSync(f)).toBe(false);
-  expect(existsSync(join(dir, "o", "share-1", "secret.txt.age"))).toBe(true);
+  expect(existsSync(join(dir, "o", "share-1", "vault.age"))).toBe(true);
   expect(r.err).toContain("SSD");
   expect(r.err).toContain("BitLocker");
 }, T);

@@ -1,11 +1,12 @@
 // Seal panel: pick a file, choose a scheme, bundle name and holder names, seal, then offer one zip
 // per holder plus an all-in-one zip laid out like the CLI's --out directory.
 import { version } from "../../package.json";
-import { NAME_RE, bundleFiles, checkLabels, defaultLabels, summarizeScheme } from "../core/bundle";
-import { flat, totalShares, validateScheme, type Scheme } from "../core/scheme";
+import { DEFAULT_NAME, NAME_RE, bundleFiles, checkLabels, defaultLabels, summarizeScheme } from "../core/bundle";
+import { padToZip } from "../core/pad";
+import { flat, singleShareOpens, totalShares, validateScheme, type Scheme } from "../core/scheme";
 import { seal } from "../core/vault";
 import { LARGE_FILE, el, errorText, largeFileNote, nextPaint, readFile } from "./dom";
-import { field, formatSize, message, numberInput, resultsView, say } from "./seal-view";
+import { checkbox, field, formatSize, message, numberInput, resultsView, say } from "./seal-view";
 
 const MAX_GROUPS = 16;
 const NAME_MSG = "Name may only use letters, digits, '.', '_' and '-'";
@@ -44,10 +45,12 @@ export function mountSeal(root: HTMLElement): void {
   const addGroup = el("button", { type: "button" }, "Add group");
   const groupBox = el("div", {}, field("Groups needed", groupsNeeded), groupList, addGroup);
   groupBox.hidden = true;
+  const single = checkbox("Allow a single share to open the file", "Anyone who gets one holder's folder could read it.");
+  single.box.hidden = true;
   const schemeMsg = message();
 
   // Names
-  const nameInput = el("input", { type: "text", autocomplete: "off", spellcheck: "false" });
+  const nameInput = el("input", { type: "text", value: DEFAULT_NAME, autocomplete: "off", spellcheck: "false" });
   const nameMsg = message();
   const holderList = el("ol", { class: "holder-names" });
   const holdersMsg = message();
@@ -60,6 +63,16 @@ export function mountSeal(root: HTMLElement): void {
     holdersMsg,
   );
   let holderInputs: HTMLInputElement[] = [];
+
+  // Options
+  const pad = checkbox(
+    "Hide the file size",
+    "Encrypts a zip of the file plus filler. Recovering gives that zip, with the original file and its name inside.",
+  );
+  const separate = checkbox(
+    "Keep the encrypted file apart from the shares",
+    "Holders then also need the encrypted file. If every copy of it is lost, so is the data.",
+  );
 
   const sealBtn = el("button", { type: "button", class: "primary" }, "Seal");
   const status = message("status");
@@ -82,10 +95,17 @@ export function mountSeal(root: HTMLElement): void {
       flatBox,
       groupBox,
       schemeMsg,
+      single.box,
     ),
     field("Bundle name", nameInput),
+    el(
+      "p",
+      { class: "hint" },
+      "Every holder sees this name, and the recovered file gets it. The original file name is not recorded unless you hide the file size.",
+    ),
     nameMsg,
     holderBox,
+    el("fieldset", {}, el("legend", {}, "Extra protection (optional)"), pad.box, separate.box),
     sealBtn,
     status,
     results,
@@ -153,18 +173,29 @@ export function mountSeal(root: HTMLElement): void {
   }
 
   /** Re-validates the whole form; returns what Seal needs, or undefined if something is missing or wrong. */
-  function update(): { scheme: Scheme; flatThreshold?: number; name: string; labels: string[] } | undefined {
+  function update(): { pad: boolean; separate: boolean; scheme: Scheme; flatThreshold?: number; name: string; labels: string[] } | undefined {
     flatBox.hidden = !flatRadio.checked;
     groupBox.hidden = flatRadio.checked;
 
     const parsed = parseScheme();
-    say(schemeMsg, "error" in parsed ? parsed.error : undefined);
+    const exposed = !("error" in parsed) && singleShareOpens(parsed.scheme);
+    single.box.hidden = !exposed;
+    if (!exposed) single.input.checked = false;
+    const blocked = exposed && !single.input.checked;
+    say(
+      schemeMsg,
+      "error" in parsed
+        ? parsed.error
+        : blocked
+          ? "With this scheme a single share opens the file. Require at least 2 shares, or allow it below."
+          : undefined,
+    );
     let labels: string[] | undefined;
     holderBox.hidden = "error" in parsed;
     if (!("error" in parsed)) {
       syncHolders(defaultLabels(parsed.scheme, flatRadio.checked));
       labels = holderInputs.map((input) => input.value || input.placeholder);
-      const problem = checkLabels(labels, totalShares(parsed.scheme));
+      const problem = checkLabels(labels, totalShares(parsed.scheme), separate.input.checked);
       say(holdersMsg, problem && `Names ${problem}`);
       if (problem) labels = undefined;
     }
@@ -175,9 +206,9 @@ export function mountSeal(root: HTMLElement): void {
 
     picker.disabled = busy;
     drop.classList.toggle("disabled", busy);
-    const ready = file && !busy && !("error" in parsed) && labels && name && !nameProblem;
+    const ready = file && !busy && !("error" in parsed) && !blocked && labels && name && !nameProblem;
     sealBtn.disabled = !ready;
-    return ready ? { ...parsed, name, labels: labels! } : undefined;
+    return ready ? { ...parsed, name, labels: labels!, pad: pad.input.checked, separate: separate.input.checked } : undefined;
   }
 
   /** A setting changed: earlier downloads no longer match the form, so drop them. */
@@ -192,7 +223,6 @@ export function mountSeal(root: HTMLElement): void {
     file = f;
     fileInfo.textContent = `${f.name} · ${formatSize(f.size)}`;
     largeWarn.hidden = f.size <= LARGE_FILE;
-    nameInput.value = f.name;
     results.replaceChildren();
     update();
   }
@@ -200,7 +230,8 @@ export function mountSeal(root: HTMLElement): void {
   async function doSeal(): Promise<void> {
     const form = update();
     if (!form || !file) return;
-    const { scheme, flatThreshold, name, labels } = form;
+    const { scheme, flatThreshold, name: baseName, labels, pad: padded, separate: apart } = form;
+    const name = padded ? `${baseName}.zip` : baseName;
     const source = file;
     const at = edits;
     busy = true;
@@ -209,23 +240,26 @@ export function mountSeal(root: HTMLElement): void {
     status.classList.remove("error");
     say(status, "Sealing…");
     await nextPaint();
+    let original: Uint8Array | undefined;
     let plaintext: Uint8Array | undefined;
     try {
-      plaintext = await readFile(source);
+      const created = new Date();
+      original = await readFile(source);
+      plaintext = padded ? padToZip(original, source.name, created) : original;
       const sealed = await seal(plaintext, scheme);
       if (edits !== at) {
         say(status, "The settings changed while sealing. Seal again.");
         return;
       }
-      const created = new Date();
       const summary = summarizeScheme(scheme, flatThreshold);
-      const files = bundleFiles({ sealed, labels, name, schemeSummary: summary, created, version });
-      results.replaceChildren(...resultsView({ sealed, files, labels, name, summary, created }));
+      const files = bundleFiles({ sealed, labels, name, schemeSummary: summary, created, version, padded, separate: apart });
+      results.replaceChildren(...resultsView({ sealed, files, labels, name, baseName, separate: apart, summary, created }));
       say(status, undefined);
     } catch (e) {
       status.classList.add("error");
       say(status, errorText(e));
     } finally {
+      original?.fill(0);
       plaintext?.fill(0);
       busy = false;
       update();
@@ -258,7 +292,7 @@ export function mountSeal(root: HTMLElement): void {
     picker.value = "";
     choose(dropped[0]!);
   });
-  for (const input of [flatRadio, groupRadio]) input.addEventListener("change", edited);
+  for (const input of [flatRadio, groupRadio, single.input, pad.input, separate.input]) input.addEventListener("change", edited);
   // Group rows come and go, so one delegated listener covers every number input.
   root.addEventListener("input", (e) => {
     if (e.target instanceof HTMLInputElement && e.target.type === "number") edited();

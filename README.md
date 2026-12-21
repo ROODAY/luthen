@@ -67,7 +67,7 @@ Develop with `bun run dev:web`; build `luthen.html` with `bun run build:web`.
 Split a file into 3 shares (one bundle directory each), any 2 of which recover it:
 
 ```
-luthen seal secrets.txt --shares 3 --threshold 2 --out bundle
+luthen seal secrets.txt --name secrets.txt --shares 3 --threshold 2 --out bundle
 ```
 
 Recover it (omit share files to be prompted for the words):
@@ -75,6 +75,13 @@ Recover it (omit share files to be prompted for the words):
 ```
 luthen open bundle/share-1/secrets.txt.age -s bundle/share-1/share.txt -s bundle/share-2/share.txt -o secrets.txt
 ```
+
+Options for sensitive files (`luthen.html` has the same ones):
+
+- `--name <s>`: the encrypted file is called `vault.age` by default, because every holder sees its name. The original name is not recorded, so the recovered file is called `vault` unless you choose a name.
+- `--pad`: hide the file's size. Luthen encrypts an ordinary zip of the file plus filler, so recovery gives `vault.zip`, with the original file and its name inside. Files under about 64 KB all look the same size; larger ones grow by about 12% at most.
+- `--separate-ciphertext`: put the encrypted file in its own `encrypted-file` folder instead of with every share, so holders also need that file. Back it up: if every copy is lost, the shares recover nothing.
+- `--allow-single-share`: needed for schemes that any one share can open, such as `--threshold 1`. Without it Luthen refuses them, since each holder's folder could then be opened by anyone who gets it.
 
 Check that shares can decrypt a bundle without writing the plaintext:
 
@@ -86,6 +93,10 @@ Recovery never requires Luthen: see `RECOVERY.md` in any bundle.
 
 ## Security notes
 
+- Files are encrypted with symmetric cryptography only: a random 256-bit secret, split with SLIP-39, is the passphrase for age's scrypt mode, which encrypts with ChaCha20-Poly1305. No public-key cryptography (RSA, elliptic curves) protects the file, so Shor's algorithm does not apply. The age format uses a 128-bit key per file, which is the limit on the overall strength; no practical attack on it is known, classical or quantum.
+- For sensitive files, use a [verified](#verify-a-release) release on an offline machine, not the hosted page. The hosted page blocks its own network access, but that block is part of the page: it does not help if the server sends a tampered page.
+- Require at least 2 shares, and store the holders' folders in different places. By default every folder contains the encrypted file, so enough holders together can open it without you; `--separate-ciphertext` changes that.
+- Holders can see the encrypted file's name, its size (unless `--pad` is used), the sealing date, the scheme and their own label.
 - Files Luthen writes (bundle files and `open` output) are created readable only by you (mode 0600, directories 0700). This has no effect on Windows.
 - Memory hygiene is best effort. JavaScript cannot guarantee that secrets are wiped from memory: the age passphrase is an immutable string that stays until garbage collected, and the runtime may keep copies. Byte buffers holding the secret and the plaintext are zeroed where practical.
 - The web app's page CSP forbids all network requests. Browser memory hygiene is best effort. Browser extensions can read page contents, so use a clean profile or open the downloaded `luthen.html` offline.

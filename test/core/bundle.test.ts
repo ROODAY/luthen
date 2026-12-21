@@ -33,6 +33,8 @@ test("checkLabels", () => {
   expect(checkLabels(["a", "a"], 2)).toContain("unique");
   expect(checkLabels(["a", "../b"], 2)).toContain("letters");
   expect(checkLabels(["a", "b"], 2)).toBeUndefined();
+  expect(checkLabels(["a", "Encrypted-File"], 2)).toBeUndefined();
+  expect(checkLabels(["a", "Encrypted-File"], 2, true)).toContain("encrypted-file");
 });
 
 test("bundleFiles", async () => {

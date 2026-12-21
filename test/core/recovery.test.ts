@@ -71,6 +71,19 @@ test("recovery card's age example writes to the file name without .age and says 
   expect(card).not.toContain("<output>");
 });
 
+test("recovery card explains padded and separate bundles", () => {
+  const base = { fileName: "vault.zip.age", schemeSummary: "any 2 of 3 shares", identifier: 1, version: "1.0.0" };
+  const card = renderRecovery({ ...base, padded: true, separate: true });
+  expect(card).toContain("kept separately from the shares");
+  expect(card).not.toContain("This folder holds");
+  expect(card).not.toContain("this folder's files");
+  expect(card).toContain("`vault.zip`, is an ordinary zip");
+  expect(card).toContain("luthen-padding");
+  expect(md).toContain("This folder holds `vault.age`");
+  expect(md).toContain("may not be its original name");
+  expect(md).not.toContain("luthen-padding");
+});
+
 test("wordlist render has 1024 lines", () => {
   const w = renderWordlist();
   expect(w.endsWith("\n")).toBe(true);
