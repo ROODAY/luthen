@@ -21,6 +21,11 @@ export interface VaultKey {
 const IDENTITY_RE = /^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$/;
 const utf8 = new TextEncoder();
 
+/** Whether decrypted contents are a vault's private key, which someone opening a kit's key.age alone would get. */
+export function isVaultKey(plaintext: Uint8Array): boolean {
+  return plaintext.length < 200 && IDENTITY_RE.test(new TextDecoder().decode(plaintext).trim());
+}
+
 export async function createVaultKey(): Promise<VaultKey> {
   return vaultKeyFromIdentity(await generateHybridIdentity());
 }

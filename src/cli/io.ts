@@ -83,13 +83,7 @@ export async function writeBundleDir(
   outDirArg: string,
   files: Record<string, Record<string, Uint8Array | string>>,
 ): Promise<void> {
-  if (pathExists(outDirArg)) throw new Error(`${outDirArg} already exists`);
-  // resolve() drops trailing separators, so "out/" stages beside "out", not inside it.
-  const outDir = resolve(outDirArg);
-  const staging = `${outDir}.partial-${randomBytes(6).toString("hex")}`;
-  try {
-    if (!pathExists(dirname(staging))) mkdirSync(dirname(staging), { recursive: true });
-    mkdirSync(staging, { mode: 0o700 });
+  await stageDir(outDirArg, async (staging) => {
     for (const [sub, entries] of Object.entries(files)) {
       mkdirSync(join(staging, sub), { mode: 0o700 });
       for (const [name, data] of Object.entries(entries)) {
@@ -97,6 +91,19 @@ export async function writeBundleDir(
       }
     }
     for (const sub of Object.keys(files)) fsyncDir(join(staging, sub));
+  });
+}
+
+/** Create `outDirArg` by letting `fill` write into a staging directory that is then renamed into place. */
+export async function stageDir(outDirArg: string, fill: (staging: string) => Promise<void>): Promise<void> {
+  if (pathExists(outDirArg)) throw new Error(`${outDirArg} already exists`);
+  // resolve() drops trailing separators, so "out/" stages beside "out", not inside it.
+  const outDir = resolve(outDirArg);
+  const staging = `${outDir}.partial-${randomBytes(6).toString("hex")}`;
+  try {
+    if (!pathExists(dirname(staging))) mkdirSync(dirname(staging), { recursive: true });
+    mkdirSync(staging, { mode: 0o700 });
+    await fill(staging);
     fsyncDir(staging);
     renameSync(staging, outDir);
     fsyncDir(dirname(outDir));

@@ -1,6 +1,6 @@
 # Luthen vault format
 
-Status: draft. Not independently reviewed. Available as a library (`luthen/core`); the CLI and web app do not use it yet. The library is TypeScript source, so it needs Bun or a bundler.
+Status: draft. Not independently reviewed. `luthen open`, `luthen verify` and the web app can open a vault; only the library (`luthen/core`) can create one. The library is TypeScript source, so it needs Bun or a bundler.
 
 `luthen seal` encrypts one file once, so changing the file means new shares. A vault holds many files that can change while the shares stay the same.
 
@@ -36,7 +36,7 @@ The owner can keep the shares, with their scheme and labels, as JSON encrypted t
 - **`vault`** is the SHA-256 of the recipient string.
 - **Signatures** are Ed25519 over `context`, a zero byte, then the payload, in UTF-8.
 
-A reader derives the root key from the recovered vault key, checks the certificate, then the manifest, then each file's size and hash. File names must be unique ignoring case, with no slashes or control characters. Software that saves files must still handle names its system can't store.
+A reader derives the root key from the recovered vault key, checks the certificate, then the manifest, then each file's size and hash. File names must be unique ignoring case, with no slashes or control characters. Software that saves files must still handle names its system can't store. Luthen replaces characters Windows forbids and invisible ones that can disguise an extension with `_`, shortens very long names, and numbers any that then clash.
 
 ## Changing things
 

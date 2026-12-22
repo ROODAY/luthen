@@ -75,6 +75,12 @@ async function ageDecrypt(ciphertext: Uint8Array, secret: Uint8Array): Promise<U
   try {
     return await d.decrypt(ciphertext);
   } catch {
+    if (/^age-encryption\.org\/v1\n-> (?!scrypt )/.test(new TextDecoder().decode(ciphertext.subarray(0, 64)))) {
+      throw new LuthenError(
+        "DECRYPT_FAILED",
+        "Shares do not open this file directly. If it came from a vault kit, open the whole kit instead",
+      );
+    }
     throw new LuthenError(
       "DECRYPT_FAILED",
       "Could not decrypt: the shares do not match this file, or the file is damaged",

@@ -34,7 +34,7 @@ export function kitFiles(o: KitOptions): Record<string, Uint8Array | string> {
 export function renderVaultRecovery(o: { schemeSummary: string; identifier: number; version: string }): string {
   return `# Recovering this vault
 
-This folder holds encrypted files. Opening them takes enough SLIP-39 shares (word lists), which are kept by the people the owner chose. You don't need Luthen or any website: these steps use two free, public tools. The vault was created with Luthen ${o.version}.
+This folder holds encrypted files. Opening them takes enough SLIP-39 shares (word lists), which are kept by the people the owner chose. You don't need the owner, or any website, to open them. The vault was created with Luthen ${o.version}.
 
 **Warning:** recover only on an offline machine, or one you would trust with your own passwords. Anyone who sees the shares you type, or \`vault-key.txt\`, can read every file.
 
@@ -52,7 +52,14 @@ Set ID: ${o.identifier}. Only shares showing this same Set ID work together.
 - \`${MANIFEST_FILE}\`: the owner's signed list of the files.
 - \`slip39-wordlist.txt\`: the word list, for shares written down as numbers. Number 0 is the first line, so number 1 is the second.
 
-## Steps
+## The easier way: Luthen
+
+Luthen does every step below and also checks the owner's signature. Get a version newer than 0.3.0 from https://github.com/ROODAY/luthen/releases, on a computer you trust.
+
+- **Offline page:** open the downloaded \`luthen.html\`, disconnect from the internet, choose Open, then add this folder and the shares.
+- **Command line:** \`luthen open THIS-FOLDER -s alice/share.txt -s bob/share.txt -o recovered\`. It asks for any missing shares.
+
+## Without Luthen
 
 1. Install the SLIP-39 tool (tested with shamir-mnemonic 0.3.0):
    \`pipx install 'shamir-mnemonic[cli]'\`
@@ -70,9 +77,9 @@ Set ID: ${o.identifier}. Only shares showing this same Set ID work together.
    \`age -d -i vault-key.txt -o "REAL-NAME" ${FILES_DIR}/RANDOM-NAME.age\`
 7. Delete \`vault-key.txt\` when you are done.
 
-These steps don't check the owner's signature in \`${MANIFEST_FILE}\`. If someone you don't trust could have changed this folder, check the signature with software that supports Luthen vaults before trusting the files.
+The steps without Luthen don't check the owner's signature in \`${MANIFEST_FILE}\`. If someone you don't trust could have changed this folder, use Luthen instead.
 
-Nothing protects this page itself from being changed. No step here asks you to type shares into a website. If a copy of these instructions does, don't follow it.
+Nothing protects this page itself from being changed. Never type shares into a website. If a copy of these instructions tells you to, don't follow it.
 
 ## Specifications
 

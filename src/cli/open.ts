@@ -3,8 +3,11 @@ import { basename } from "node:path";
 import { LuthenError } from "../core/errors";
 import { normalizeShareInput } from "../core/sharefile";
 import { open, progress, progressLine, verify, type Progress } from "../core/vault";
+import { isVaultKey } from "../core/vaultkey";
+import { isZip } from "../core/zip";
 import { unlinkSync } from "node:fs";
 import { pathExists, prompt, readInput, writeExclusive } from "./io";
+import { checkKit, readKitDir, writeKit } from "./kit";
 import { UsageError } from "./seal";
 
 export const OPEN_USAGE = `Usage:
@@ -14,6 +17,10 @@ Pass each share.txt with -s/--share (repeatable). Any other shares are asked for
 one share per line (words or numbers).
 -o - writes the plaintext to stdout; -o <path> refuses to overwrite an existing file.
 Without -o, asks for an output path (needs a terminal).
+
+  luthen open <vault-kit-folder> [-s share.txt ...] [-o <new-folder>]
+
+Checks the owner's signature, then writes the vault's files to a new folder.
 `;
 
 export const VERIFY_USAGE = `Usage:
@@ -21,6 +28,7 @@ export const VERIFY_USAGE = `Usage:
 
 Checks shares (and, once enough are given, that they unlock the file). Writes nothing.
 Pass each share.txt with -s/--share (repeatable). With no share files, asks for one share.
+Also takes a vault kit folder; with enough shares it checks the signature and every file.
 `;
 
 function rejectStdinPaths(paths: string[]): void {
@@ -50,6 +58,12 @@ function parse(argv: string[], cmd: "open" | "verify"): { ageFile: string; share
   const shareFiles = r.values.share ?? [];
   rejectStdinPaths([ageFile, ...shareFiles]);
   return { ageFile, shareFiles, output: r.values.output };
+}
+
+async function readAgeFile(path: string): Promise<Uint8Array> {
+  const bytes = await readInput(path);
+  if (isZip(bytes)) throw new Error(`${path} is a zip; unzip it, then pass the .age file or vault kit folder inside`);
+  return bytes;
 }
 
 async function loadShareFiles(paths: string[]): Promise<string[]> {
@@ -109,18 +123,27 @@ export async function openCommand(argv: string[]): Promise<number> {
     throw new Error(`${outPath} already exists; refusing to overwrite it`);
   }
 
-  const ciphertext = await readInput(ageFile);
+  const kit = readKitDir(ageFile);
+  const needsFolder = "a vault kit holds several files; pass -o <new-folder>";
+  if (kit && outPath === "-") throw new UsageError(needsFolder);
+  const ciphertext = kit ? kit.keyFile : await readAgeFile(ageFile);
   const mnemonics = await loadShareFiles(shareFiles);
   await collect(mnemonics, (p) => p?.complete === true, true);
 
   if (outPath === undefined) {
-    const answer = (await prompt("Write plaintext to (path, or - for stdout): "))?.trim();
+    const answer = (await prompt(kit ? "Write the files to (new folder): " : "Write plaintext to (path, or - for stdout): "))?.trim();
     if (!answer) throw new Error("no output path given");
     outPath = answer;
+    if (kit && outPath === "-") throw new UsageError(needsFolder);
     if (outPath !== "-" && pathExists(outPath)) throw new Error(`${outPath} already exists; refusing to overwrite it`);
   }
 
+  if (kit) return writeKit(kit, mnemonics, outPath);
+
   const plaintext = await open(ciphertext, mnemonics);
+  if (isVaultKey(plaintext)) {
+    process.stderr.write("warning: this is a vault's private key, not its files. To recover the files, pass the whole kit folder\n");
+  }
   try {
     if (outPath === "-") {
       // The callback fires once the stream is done with the buffer, so zeroing in `finally` is safe on Node and Bun.
@@ -154,7 +177,8 @@ export async function openCommand(argv: string[]): Promise<number> {
 export async function verifyCommand(argv: string[]): Promise<number> {
   const { ageFile, shareFiles } = parse(argv, "verify");
 
-  const ciphertext = await readInput(ageFile);
+  const kit = readKitDir(ageFile);
+  const ciphertext = kit ? kit.keyFile : await readAgeFile(ageFile);
   const mnemonics = await loadShareFiles(shareFiles);
   // Prompt for one share only when none were given as files.
   await collect(mnemonics, () => mnemonics.length > 0, false);
@@ -162,6 +186,7 @@ export async function verifyCommand(argv: string[]): Promise<number> {
   const result = await verify(ciphertext, mnemonics);
   const n = mnemonics.length;
   console.log(`${n} share${n === 1 ? "" : "s"} valid · set ${result.identifier} · ${progressLine(result)}`);
+  if (kit && result.complete) return checkKit(kit, mnemonics);
   if (result.complete) console.log(`unlocks ${basename(ageFile)}`);
   return 0;
 }

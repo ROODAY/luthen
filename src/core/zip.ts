@@ -12,8 +12,9 @@ export function zipFiles(files: Record<string, Uint8Array | string>, mtime: Date
 
 export function unzipFiles(bytes: Uint8Array): { path: string; bytes: Uint8Array }[] {
   return Object.entries(unzipSync(bytes))
-    .filter(([path]) => !path.endsWith("/"))
-    .map(([path, b]) => ({ path, bytes: b }));
+    // Windows PowerShell 5.1 writes backslashes between folders.
+    .map(([path, b]) => ({ path: path.replaceAll("\\", "/"), bytes: b }))
+    .filter(({ path }) => !path.endsWith("/"));
 }
 
 export function isZip(bytes: Uint8Array): boolean {
