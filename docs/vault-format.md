@@ -64,8 +64,8 @@ A reader derives the root key from the recovered vault key, checks the certifica
 
 - Enough shares plus a copy of the matching `key.age` give the vault key, for old and new files alike. Reissuing does not disable copies of an old `key.age`. If one may have leaked, change the vault key.
 - Whoever stores the files can hold back a newer manifest and show an older one that was validly signed. Software should show its version and date.
-- A stolen device key can sign manifests until the vault key is changed. It cannot decrypt anything.
 - The same applies to an old share set stored together with its matching old `key.age`. Owners' devices should remember the set ID they last issued.
+- A stolen device key can sign manifests until the vault key is changed. It cannot decrypt anything.
 - Recovery with only `shamir` and `age` does not check signatures.
 - `RECOVERY.md` is not signed. Someone who can change a kit could replace it with instructions that steal shares. Holders should get the instructions from a copy they trust.
 - Malware, or a changed copy of Luthen, on a device where the vault key or shares are used.

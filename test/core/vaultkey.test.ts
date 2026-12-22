@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateX25519Identity, identityToRecipient } from "age-encryption";
 import { flat } from "../../src/core/scheme";
+import { decodeMnemonic, encodeMnemonic } from "../../src/core/slip39/mnemonic";
 import { decryptShareSet, encryptShareSet } from "../../src/core/shareset";
 import {
   createVaultKey, decryptFromVault, encryptToVault, openVaultKey, rootSigningKey, sealVaultKey, vaultKeyFromIdentity,
@@ -97,6 +98,12 @@ test("a share set that would not open this vault is refused", async () => {
   await refused(await change((s) => delete s.shares[1].label));
   await refused(await change((s) => (s.identifier += 1)));
   await refused(await change((s) => (s.shares[2].mnemonic = s.shares[2].mnemonic.replace(/^\w+/, "academic"))));
+  // Valid checksum, wrong value, and beyond the first quorum: only checking every share finds it.
+  await refused(await change((s) => {
+    const share = decodeMnemonic(s.shares[2].mnemonic);
+    share.value[5]! ^= 1;
+    s.shares[2].mnemonic = encodeMnemonic(share);
+  }));
 });
 
 test("keys that would make an unrecoverable or weaker vault are refused", async () => {
