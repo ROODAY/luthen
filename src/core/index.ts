@@ -11,3 +11,4 @@ export * from "./sharefile";
 export * from "./shareset";
 export * from "./vault";
 export * from "./vaultkey";
+export * from "./zip";
