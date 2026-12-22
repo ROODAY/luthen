@@ -28,6 +28,14 @@ jobs:
           pip install "shamir-mnemonic[cli]==0.3.0" pexpect
       - name: Interop with reference shamir and age
         run: python scripts/interop.py "bun src/cli/main.ts"
+      # Vault files need age 1.3 or newer; Ubuntu 24.04 packages an older one.
+      - name: Interop of vault kits with reference shamir and age
+        run: |
+          curl -fsSLo age.tar.gz https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz
+          echo "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377  age.tar.gz" | sha256sum -c -
+          tar -xzf age.tar.gz -C "$RUNNER_TEMP"
+          bun scripts/make-vault-kit.ts "$RUNNER_TEMP/vault"
+          PATH="$RUNNER_TEMP/age:$PATH" python scripts/interop-vault.py "$RUNNER_TEMP/vault"
       - name: Reproducible build guard
         run: |
           bash scripts/build.sh out/a
