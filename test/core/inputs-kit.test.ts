@@ -81,3 +81,59 @@ test("someone else's manifest.json is not a kit", () => {
   expect(s.kit).toBeUndefined();
   expect(s.ciphertext?.name).toBe("vault.age");
 });
+
+test("a damaged copy never replaces a good one, in either order, together or in turn", () => {
+  const good = inFolder(one, "good/");
+  const bad = inFolder(one, "bad/").map((f) => (/index|files/.test(f.name) ? { ...f, bytes: new Uint8Array(9) } : f));
+  const both = [good, bad];
+  for (const [x, y] of [both, both.toReversed()] as InputFile[][][]) {
+    for (const s of [addFiles(EMPTY_INPUTS, [...x!, ...y!]), addFiles(addFiles(EMPTY_INPUTS, x!), y!)]) {
+      expect(s.problems).toEqual([]);
+      expect(s.kit!.index).toEqual(one.files["index.age"] as Uint8Array);
+      for (const name of ["a.txt", "b.txt"]) {
+        expect(s.kit!.files.get(one.pathOf(name).slice(6, -4))).toEqual(one.files[one.pathOf(name)] as Uint8Array);
+      }
+    }
+  }
+});
+
+test("a missing file can be added to a loaded kit, and its own key.age again is ignored", () => {
+  const files = inFolder(one, "kit/");
+  const path = `kit/${one.pathOf("a.txt")}`;
+  const partial = addFiles(EMPTY_INPUTS, files.filter((f) => f.name !== path));
+  expect(partial.kit!.files.size).toBe(1);
+  const s = addFiles(partial, [{ ...files.find((f) => f.name === path)!, name: path.split("/").pop()! }, { ...single(one), name: "key.age" }]);
+  expect(s.kit!.files.size).toBe(2);
+  expect(s.problems).toEqual([]);
+  expect(partial.kit!.files.size).toBe(1);
+});
+
+test("a kit with a missing or damaged manifest is one Problem, not separate encrypted files", () => {
+  const files = inFolder(one, "kit/");
+  for (const list of [
+    files.filter((f) => f.name !== "kit/manifest.json"),
+    files.map((f) => (f.name === "kit/manifest.json" ? { ...f, bytes: enc.encode("junk") } : f)),
+  ]) {
+    const s = addFiles(EMPTY_INPUTS, list);
+    expect(s.ciphertext).toBeUndefined();
+    expect(s.problems).toHaveLength(1);
+    expect(s.problems[0]).toMatchObject({ name: "kit", message: expect.stringContaining("manifest.json is missing or damaged") });
+  }
+});
+
+test("an ordinary encrypted file may be named like a kit's", () => {
+  for (const name of ["key.age", "index.age", `${"ab".repeat(16)}.age`]) {
+    const s = addFiles(EMPTY_INPUTS, [{ ...single(one), name }]);
+    expect(s.ciphertext?.name).toBe(name);
+    expect(s.problems).toEqual([]);
+  }
+});
+
+test("a kit zipped with backslash paths is recognised", () => {
+  for (const dir of ["", "kit/"]) {
+    const files = inFolder(one, dir).map((f) => ({ ...f, name: f.name.replaceAll("/", "\\") }));
+    const s = addFiles(EMPTY_INPUTS, [{ name: "k.zip", bytes: zipOf(files) }]);
+    expect(s.problems).toEqual([]);
+    expect(s.kit!.files.size).toBe(2);
+  }
+});

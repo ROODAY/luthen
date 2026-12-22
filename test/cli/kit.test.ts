@@ -107,3 +107,26 @@ test("verify checks every file and writes nothing", async () => {
   expect(before()).toEqual(listing);
   expect(existsSync(join(dir, "out"))).toBe(false);
 }, T);
+
+test("without index.age, open names files by ID and exits 1, and verify fails", async () => {
+  rmSync(join(dir, "kit", "index.age"));
+  const r = await run(["open", "kit", ...shares, "-o", "out"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("index.age");
+  expect(read(kit.pathOf("a.txt").slice(6, -4))).toBe("first");
+  const v = await run(["verify", "kit", ...shares]);
+  expect(v.code).toBe(1);
+  expect(v.out).not.toContain("every file");
+}, T);
+
+test("a zip, or key.age alone, is explained instead of blaming the shares", async () => {
+  writeFileSync(join(dir, "kit.zip"), new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]));
+  for (const args of [["verify", "kit.zip", ...shares], ["open", "kit.zip", ...shares, "-o", "out"]]) {
+    const r = await run(args);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("unzip it");
+  }
+  const key = await run(["open", join("kit", "key.age"), ...shares, "-o", "key"]);
+  expect(key.code).toBe(0);
+  expect(key.err).toContain("pass the whole kit folder");
+}, T);

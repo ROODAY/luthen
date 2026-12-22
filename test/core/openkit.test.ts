@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { kitContents, kitSummary, openKit, savedNames, type Kit } from "../../src/core/openkit";
+import { open } from "../../src/core/vault";
+import { isVaultKey } from "../../src/core/vaultkey";
 import { unzipFiles, zipFiles } from "../../src/core/zip";
 import { makeKit, type TestKit } from "../kit";
 
@@ -58,16 +60,27 @@ test("a missing, damaged or unreadable file does not stop the others", async () 
   }
 });
 
-test("a changed or foreign file list, or a missing index, is refused before any file", async () => {
+test("a changed or foreign file list is refused before any file", async () => {
   const refused = (files: TestKit["files"]) =>
     expect(openKit(asKit(files), quorum(one))).rejects.toMatchObject({ code: "BAD_MANIFEST" });
   await refused({ ...one.files, "manifest.json": two.files["manifest.json"]! });
   const outer = JSON.parse(one.files["manifest.json"] as string);
   const payload = JSON.stringify({ ...JSON.parse(outer.payload), files: [] });
   await refused({ ...one.files, "manifest.json": JSON.stringify({ ...outer, payload }) });
-  await refused({ ...one.files, "index.age": two.files["index.age"]! });
-  const { "index.age": _, ...noIndex } = one.files;
-  await refused(noIndex);
+});
+
+test("without a good index, files are recovered under their IDs", async () => {
+  const { "index.age": _, ...missing } = one.files;
+  const id = (name: string) => one.pathOf(name).slice("files/".length, -".age".length);
+  for (const [files, why] of [[missing, "missing"], [{ ...one.files, "index.age": two.files["index.age"]! }, "damaged"]] as const) {
+    expect((await openKit(asKit(files), quorum(one))).indexProblem).toContain(`is ${why}`);
+    expect(await contents(asKit(files))).toEqual({ [id("a.txt")]: "first", [id("b:c.txt")]: "second" });
+  }
+});
+
+test("opening one of a kit's files as if shares opened it says to open the kit", async () => {
+  await expect(open(one.files[one.pathOf("a.txt")] as Uint8Array, quorum(one))).rejects.toThrow("open the whole kit");
+  expect(isVaultKey(await open(one.files["key.age"] as Uint8Array, quorum(one)))).toBe(true);
 });
 
 test("another vault's shares do not open a kit", async () => {
@@ -87,6 +100,10 @@ test("savedNames replaces what some systems cannot store or show honestly", () =
 
 test("savedNames keeps names distinct after replacing characters", () => {
   expect(savedNames(["a?.txt", "a_.txt", "A*.txt", "a_ (2).txt"])).toEqual(["a_.txt", "a_ (2).txt", "A_ (3).txt", "a_ (2) (2).txt"]);
+});
+
+test("savedNames keeps names with broken characters distinct", () => {
+  expect(savedNames(["\ud800.txt", "\ud801.txt", "😀.txt"])).toEqual(["_.txt", "_ (2).txt", "😀.txt"]);
 });
 
 test("savedNames shortens long names, keeping the extension and whole characters", () => {

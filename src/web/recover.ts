@@ -11,9 +11,11 @@ import {
   type LoadedKit,
   type Problem,
 } from "../core/inputs";
+import { LuthenError } from "../core/errors";
 import { kitContents, kitSummary, openKit } from "../core/openkit";
 import { decodeMnemonic } from "../core/slip39/mnemonic";
 import { open, progress, progressLine, verify } from "../core/vault";
+import { isVaultKey } from "../core/vaultkey";
 import { zipFiles } from "../core/zip";
 import {
   LARGE_FILE,
@@ -184,8 +186,12 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
     const parts = { ...kit, readFile: async (id: string) => kit.files.get(id) };
     const opened = await openKit(parts, mnemonics);
     lines.push(kitSummary(opened));
+    // Zips here have no ZIP64, so a larger one would be corrupt.
+    if (mode === "open" && opened.manifest.files.reduce((sum, f) => sum + f.size, 0) > 0xf0000000) {
+      throw new LuthenError("TOO_LARGE", "This vault is too large for the web page (the limit is about 4 GB); use the Luthen command-line tool");
+    }
     const good: Record<string, Uint8Array> = {};
-    const problems: string[] = [];
+    const problems: string[] = opened.indexProblem ? [`${opened.indexProblem}.`] : [];
     let count = 0;
     for await (const f of kitContents(parts, opened)) {
       if ("problem" in f) problems.push(`Could not recover ${f.name}: ${f.problem}`);
@@ -205,6 +211,7 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
       }
       lines.push(`Saved vault-files.zip with ${count} of ${opened.manifest.files.length} files.`);
     }
+    if (!opened.manifest.files.length) lines.push("This vault holds no files.");
     if (problems.length) status.classList.add("error");
     if (opened.note !== undefined && mode === "open") lines.push(`Note from the owner: ${opened.note}`);
     return [...lines, ...problems].join("\n");
@@ -231,6 +238,9 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
         const plaintext = await open(ciphertext.bytes, mnemonics);
         const name = outputName(ciphertext.name);
         try {
+          if (isVaultKey(plaintext)) {
+            throw new LuthenError("DECRYPT_FAILED", "This is only a vault's key file. To recover the files, clear it and add the whole vault kit");
+          }
           download(plaintext, name);
         } finally {
           plaintext.fill(0);

@@ -100,7 +100,7 @@ luthen verify kit -s alice/share.txt -s bob/share.txt
 luthen open kit -s alice/share.txt -s bob/share.txt -o recovered
 ```
 
-Both check the owner's signature. `open` writes the files to a new folder; if some are missing or damaged it recovers the rest, names the ones it could not, and exits with status 1. Compare the version and date it prints with what you expect: a kit can be genuine but out of date. In the web app, add the kit's folder, or a zip of it, under Open or Verify.
+Both check the owner's signature. `open` writes the files to a new folder; if some are missing or damaged it recovers the rest, names the ones it could not, and exits with status 1. Without a good `index.age`, files are named by their IDs. Compare the version and date it prints with what you expect: a kit can be genuine but out of date. In the web app, add the kit's folder, or a zip of it, under Open or Verify.
 
 ## Security notes
 

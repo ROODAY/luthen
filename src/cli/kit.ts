@@ -13,6 +13,16 @@ function readIfPresent(path: string): Uint8Array | undefined {
   }
 }
 
+/** An unreadable index only costs the file names, so it counts as missing. */
+function readIndexFile(path: string): Uint8Array | undefined {
+  try {
+    return readIfPresent(path);
+  } catch (e) {
+    process.stderr.write(`warning: could not read ${path}: ${(e as Error).message}\n`);
+    return undefined;
+  }
+}
+
 /** The kit in folder `path`, or undefined if `path` is not a folder. */
 export function readKitDir(path: string): Kit | undefined {
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return undefined;
@@ -23,7 +33,7 @@ export function readKitDir(path: string): Kit | undefined {
   return {
     keyFile,
     manifest: new TextDecoder().decode(manifest),
-    index: readIfPresent(join(path, INDEX_FILE)),
+    index: readIndexFile(join(path, INDEX_FILE)),
     readFile: async (id) => readIfPresent(join(path, FILES_DIR, `${id}.age`)),
   };
 }
@@ -32,7 +42,7 @@ export function readKitDir(path: string): Kit | undefined {
 export async function writeKit(kit: Kit, mnemonics: string[], outDir: string): Promise<number> {
   const opened = await openKit(kit, mnemonics);
   process.stderr.write(`${kitSummary(opened)}\n`);
-  const problems: string[] = [];
+  const problems: string[] = opened.indexProblem ? [`error: ${opened.indexProblem}\n`] : [];
   let written = 0;
   await stageDir(outDir, async (staging) => {
     for await (const f of kitContents(kit, opened)) {
@@ -47,7 +57,7 @@ export async function writeKit(kit: Kit, mnemonics: string[], outDir: string): P
       }
       written++;
     }
-    if (!written && problems.length) throw new Error(`no files could be recovered\n${problems.join("").trimEnd()}`);
+    if (!written && opened.manifest.files.length) throw new Error(`no files could be recovered\n${problems.join("").trimEnd()}`);
   });
   process.stderr.write(`Wrote ${written} file${written === 1 ? "" : "s"} to ${outDir}\n`);
   if (opened.note !== undefined) process.stderr.write(`Note from the owner: ${opened.note}\n`);
@@ -60,6 +70,10 @@ export async function checkKit(kit: Kit, mnemonics: string[]): Promise<number> {
   const opened = await openKit(kit, mnemonics);
   console.log(kitSummary(opened));
   let failed = 0;
+  if (opened.indexProblem) {
+    failed++;
+    process.stderr.write(`error: ${opened.indexProblem}\n`);
+  }
   for await (const f of kitContents(kit, opened)) {
     if ("problem" in f) {
       failed++;

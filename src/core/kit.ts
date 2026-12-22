@@ -54,7 +54,7 @@ Set ID: ${o.identifier}. Only shares showing this same Set ID work together.
 
 ## The easier way: Luthen
 
-Luthen does every step below and also checks the owner's signature. Get it from https://github.com/ROODAY/luthen/releases, on a computer you trust.
+Luthen does every step below and also checks the owner's signature. Get a version newer than 0.3.0 from https://github.com/ROODAY/luthen/releases, on a computer you trust.
 
 - **Offline page:** open the downloaded \`luthen.html\`, disconnect from the internet, choose Open, then add this folder and the shares.
 - **Command line:** \`luthen open THIS-FOLDER -s alice/share.txt -s bob/share.txt -o recovered\`. It asks for any missing shares.

@@ -1,4 +1,5 @@
 import { LuthenError } from "./errors";
+import { INDEX_FILE } from "./kit";
 import { checkFileName, decryptListed, readIndex, verifyManifest, type Manifest } from "./manifest";
 import { openVaultKey, type VaultKey } from "./vaultkey";
 
@@ -16,6 +17,8 @@ export interface OpenedKit {
   /** Real names by file ID. */
   names: Record<string, string>;
   note?: string;
+  /** Why the real names are unavailable; files are then named by ID. */
+  indexProblem?: string;
 }
 
 /** One file from a kit: its contents, or why it could not be recovered. */
@@ -25,8 +28,20 @@ export type KitFile = { name: string; bytes: Uint8Array } | { name: string; prob
 export async function openKit(kit: Kit, mnemonics: string[]): Promise<OpenedKit> {
   const key = await openVaultKey(kit.keyFile, mnemonics);
   const manifest = await verifyManifest(key, kit.manifest);
-  if (!kit.index) throw new LuthenError("BAD_MANIFEST", "The kit is missing index.age, the list of file names");
-  return { key, manifest, ...(await readIndex(key, manifest, kit.index)) };
+  // The files are signed for separately, so losing their names is no reason to lose them.
+  const nameless = (what: string): OpenedKit => ({
+    key,
+    manifest,
+    names: Object.fromEntries(manifest.files.map((f) => [f.id, f.id])),
+    indexProblem: `${INDEX_FILE}, the list of real file names, is ${what}. Files are named by their IDs instead`,
+  });
+  if (!kit.index) return nameless("missing");
+  try {
+    return { key, manifest, ...(await readIndex(key, manifest, kit.index)) };
+  } catch (e) {
+    if (!(e instanceof LuthenError)) throw e;
+    return nameless("damaged");
+  }
 }
 
 /** Decrypt a kit's files in turn. A missing or damaged file is reported and does not stop the others. */
@@ -90,7 +105,7 @@ function shorten(name: string): string {
 export function savedNames(names: string[]): string[] {
   const taken = new Set<string>();
   return names.map((original) => {
-    let name = shorten(original).replace(/[<>:"|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/[. ]+$/, "_");
+    let name = shorten(original).replace(/\p{Surrogate}/gu, "_").replace(/[<>:"|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/[. ]+$/, "_");
     if (RESERVED_NAME.test(name)) name = `_${name}`;
     if (checkFileName(name)) name = "file";
     const [stem, ext] = splitExtension(name);
