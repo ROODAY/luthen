@@ -6,7 +6,7 @@ import { open, progress, progressLine, verify, type Progress } from "../core/vau
 import { isVaultKey } from "../core/vaultkey";
 import { isZip } from "../core/zip";
 import { unlinkSync } from "node:fs";
-import { pathExists, prompt, readInput, writeExclusive } from "./io";
+import { pathExists, prompt, readerGone, readInput, writeExclusive } from "./io";
 import { checkKit, readKitDir, writeKit } from "./kit";
 import { UsageError } from "./seal";
 
@@ -147,9 +147,9 @@ export async function openCommand(argv: string[]): Promise<number> {
   try {
     if (outPath === "-") {
       // The callback fires once the stream is done with the buffer, so zeroing in `finally` is safe on Node and Bun.
-      // EPIPE means the reader stopped early (`| head`): not an error, as before.
+      // A reader that stopped early is not an error.
       await new Promise<void>((ok, fail) =>
-        process.stdout.write(plaintext, (e) => (e && (e as NodeJS.ErrnoException).code !== "EPIPE" ? fail(e) : ok())),
+        process.stdout.write(plaintext, (e) => (e && !readerGone(e) ? fail(e) : ok())),
       );
     } else {
       try {

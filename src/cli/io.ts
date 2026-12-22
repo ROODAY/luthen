@@ -16,6 +16,9 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
+/** Whether writing failed only because the reader stopped early (`| head`). macOS sometimes says ENOTCONN. */
+export const readerGone = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "ENOTCONN";
+
 let lineReader: AsyncIterator<string> | undefined;
 
 /**
