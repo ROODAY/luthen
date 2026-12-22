@@ -1,6 +1,6 @@
 # Luthen vault format
 
-Status: draft. Not independently reviewed. Available as a library (`luthen/core`); the CLI and web app do not use it yet.
+Status: draft. Not independently reviewed. Available as a library (`luthen/core`); the CLI and web app do not use it yet. The library is TypeScript source, so it needs Bun or a bundler.
 
 `luthen seal` encrypts one file once, so changing the file means new shares. A vault holds many files that can change while the shares stay the same.
 
@@ -21,6 +21,12 @@ Status: draft. Not independently reviewed. Available as a library (`luthen/core`
 - **Root signing key:** Ed25519, seed = HKDF-SHA256(identity string, no salt, info `luthen/vault-root-signing/v1`).
 - **Device key:** a random Ed25519 key for each of the owner's devices.
 
+The recipient must come from the owner's device or vault key, never from whoever stores the files. A swapped recipient would encrypt new files to someone else, and the library can't detect that.
+
+## Share set
+
+The owner can keep the shares, with their scheme and labels, as JSON encrypted to the vault. Encryption doesn't show who wrote it, so readers must check that every share opens the current `key.age`, and that it holds this vault's key.
+
 ## Manifest
 
 `manifest.json` has `format` (`luthen-vault-manifest-v1`), `payload`, `signature` and `certificate`. Payloads are JSON kept as the exact string that was signed.
@@ -30,7 +36,7 @@ Status: draft. Not independently reviewed. Available as a library (`luthen/core`
 - **`vault`** is the SHA-256 of the recipient string.
 - **Signatures** are Ed25519 over `context`, a zero byte, then the payload, in UTF-8.
 
-A reader derives the root key from the recovered vault key, checks the certificate, then the manifest, then each file's size and hash. File names must be unique ignoring case, with no slashes or control characters.
+A reader derives the root key from the recovered vault key, checks the certificate, then the manifest, then each file's size and hash. File names must be unique ignoring case, with no slashes or control characters. Software that saves files must still handle names its system can't store.
 
 ## Changing things
 
@@ -44,13 +50,13 @@ A reader derives the root key from the recovered vault key, checks the certifica
 ## Check-ins
 
 - **Check code:** 40 random bits stored with a share but unrelated to it. Checkers keep only a salted scrypt hash. It shows the holder can find their copy, not that the words are intact.
-- **Possession key:** for apps that store the share. Ed25519, seed = HKDF-SHA256(share value, no salt, info `luthen/share-possession/v1`). It signs a challenge, and the checker keeps only the public key.
+- **Possession key:** for apps that store the share. Ed25519, seed = HKDF-SHA256(share value, no salt, info `luthen/share-possession/v1`). It signs a challenge, and the checker keeps only the public key. Each challenge must be random, used once, and name the checker and the share; otherwise a proof could be replayed or relayed.
 
 ## Threat model
 
 **Protected**
 
-- Someone with every file here but too few shares learns the number, sizes and dates of the files, not their contents or names.
+- Someone with every file here but too few shares learns the number and sizes of the files, when the list was signed, the sharing scheme, the set ID and the signing device's public key. Not the files' contents or names.
 - Someone who knows only the public recipient can encrypt files to the vault, but cannot get them past the manifest check.
 - Old shares do not open a reissued `key.age`.
 
@@ -59,6 +65,8 @@ A reader derives the root key from the recovered vault key, checks the certifica
 - Enough shares plus a copy of the matching `key.age` give the vault key, for old and new files alike. Reissuing does not disable copies of an old `key.age`. If one may have leaked, change the vault key.
 - Whoever stores the files can hold back a newer manifest and show an older one that was validly signed. Software should show its version and date.
 - A stolen device key can sign manifests until the vault key is changed. It cannot decrypt anything.
+- The same applies to an old share set stored together with its matching old `key.age`. Owners' devices should remember the set ID they last issued.
 - Recovery with only `shamir` and `age` does not check signatures.
+- `RECOVERY.md` is not signed. Someone who can change a kit could replace it with instructions that steal shares. Holders should get the instructions from a copy they trust.
 - Malware, or a changed copy of Luthen, on a device where the vault key or shares are used.
 - Losing the owner's key and too many shares. There is no reset.

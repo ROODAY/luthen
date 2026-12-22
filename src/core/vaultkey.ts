@@ -48,7 +48,8 @@ export async function sealVaultKey(
   if (singleShareOpens(scheme)) {
     throw new LuthenError("BAD_SCHEME", "A vault must need at least 2 shares to open");
   }
-  const plaintext = utf8.encode(`${key.identity}\n`);
+  const { identity } = await vaultKeyFromIdentity(key.identity);
+  const plaintext = utf8.encode(`${identity}\n`);
   try {
     return await seal(plaintext, scheme, opts);
   } finally {
@@ -65,9 +66,18 @@ export async function openVaultKey(keyFile: Uint8Array, mnemonics: string[]): Pr
   }
 }
 
+/**
+ * `recipient` must come from the owner's own device or vault key, never from whoever stores the files:
+ * a swapped recipient would encrypt new files to someone else, and nothing here could notice.
+ */
 export async function encryptToVault(recipient: string, plaintext: Uint8Array): Promise<Uint8Array> {
   const e = new Encrypter();
-  e.addRecipient(recipient);
+  try {
+    if (!recipient.startsWith("age1pq1")) throw new Error("not a hybrid recipient");
+    e.addRecipient(recipient);
+  } catch {
+    throw new LuthenError("BAD_VAULT_KEY", "This is not a valid vault public key");
+  }
   return e.encrypt(plaintext);
 }
 

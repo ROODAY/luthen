@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { generateX25519Identity, identityToRecipient } from "age-encryption";
 import { flat } from "../../src/core/scheme";
 import { decryptShareSet, encryptShareSet } from "../../src/core/shareset";
 import {
@@ -60,10 +61,48 @@ test("the owner's share set gives back the same shares", async () => {
   const key = await createVaultKey();
   const sealed = await sealVaultKey(key, flat(2, 3), fast);
   const stored = await encryptShareSet(key.recipient, sealed, ["ann", "bob", "cat"]);
-  const set = await decryptShareSet(key, stored);
+  const set = await decryptShareSet(key, stored, sealed.ciphertext);
   expect(set.identifier).toBe(sealed.identifier);
   expect(set.shares.map((s) => s.label)).toEqual(["ann", "bob", "cat"]);
   expect(await openVaultKey(sealed.ciphertext, [set.shares[2]!.mnemonic, set.shares[0]!.mnemonic])).toEqual(key);
-  const junk = await encryptToVault(key.recipient, bytes("{}"));
-  await expect(decryptShareSet(key, junk)).rejects.toMatchObject({ code: "INVALID_SHARE" });
+});
+
+test("a share set that would not open this vault is refused", async () => {
+  const key = await createVaultKey();
+  const labels = ["ann", "bob", "cat"];
+  const sealed = await sealVaultKey(key, flat(2, 3), fast);
+  const refused = async (set: Uint8Array, keyFile = sealed.ciphertext) =>
+    expect(decryptShareSet(key, set, keyFile)).rejects.toMatchObject({ code: "INVALID_SHARE" });
+  const change = async (f: (set: any) => void) => {
+    const set = {
+      identifier: sealed.identifier, scheme: sealed.scheme,
+      shares: sealed.shares.map((s, i) => ({ label: labels[i], mnemonic: s.mnemonic })),
+    };
+    f(set);
+    return encryptToVault(key.recipient, bytes(JSON.stringify(set)));
+  };
+  await decryptShareSet(key, await change(() => {}), sealed.ciphertext); // The unchanged set is fine.
+
+  // Written by someone who only knows the public key, alone or with a matching forged key file.
+  const attacker = await sealVaultKey(await createVaultKey(), flat(2, 3), fast);
+  await refused(await encryptShareSet(key.recipient, attacker, labels));
+  await refused(await encryptShareSet(key.recipient, attacker, labels), attacker.ciphertext);
+  // An old set with a reissued key file.
+  const reissued = await sealVaultKey(key, flat(2, 3), fast);
+  await refused(await encryptShareSet(key.recipient, sealed, labels), reissued.ciphertext);
+  // Damaged.
+  await refused(await encryptToVault(key.recipient, bytes("{}")));
+  await refused(await change((s) => s.shares.pop()));
+  await refused(await change((s) => s.shares.reverse()));
+  await refused(await change((s) => delete s.shares[1].label));
+  await refused(await change((s) => (s.identifier += 1)));
+  await refused(await change((s) => (s.shares[2].mnemonic = s.shares[2].mnemonic.replace(/^\w+/, "academic"))));
+});
+
+test("keys that would make an unrecoverable or weaker vault are refused", async () => {
+  await expect(sealVaultKey({ identity: "", recipient: "" }, flat(2, 3), fast)).rejects.toMatchObject({ code: "BAD_VAULT_KEY" });
+  const classic = await identityToRecipient(await generateX25519Identity());
+  for (const r of [classic, "", "age1pq1junk"]) {
+    await expect(encryptToVault(r, bytes("x"))).rejects.toMatchObject({ code: "BAD_VAULT_KEY" });
+  }
 });

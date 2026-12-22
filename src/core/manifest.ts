@@ -24,7 +24,7 @@ export interface FileEntry {
 
 export interface Manifest {
   version: number;
-  /** ISO 8601 */
+  /** As written by Date.toISOString() */
   created: string;
   /** The encrypted list of real file names. */
   index: FileEntry;
@@ -74,19 +74,37 @@ export async function encryptFile(recipient: string, plaintext: Uint8Array): Pro
   return { entry: { id, size: ciphertext.length, sha256: sha256Hex(ciphertext) }, ciphertext };
 }
 
-/** Returns what is wrong with a file name, or undefined if it is safe to save under. */
+/**
+ * Returns what is wrong with a file name, or undefined if it stays inside the folder it is saved in.
+ * Names some systems cannot store (such as "con" or "a:b" on Windows) are left to whoever writes the file.
+ */
 export function checkFileName(name: string): string | undefined {
   if (name === "" || name === "." || name === "..") return "is not a usable name";
   if (/[/\\\u0000-\u001f\u007f]/.test(name)) return "contains a slash or control character";
   return undefined;
 }
 
-export async function encryptIndex(recipient: string, index: VaultIndex): Promise<EncryptedFile> {
-  for (const name of Object.values(index.names)) {
+/** Exactly one usable, distinct name for each file. Writers and readers share this, so they cannot disagree. */
+function checkNames(files: FileEntry[], names: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const { id } of files) {
+    const name = Object.hasOwn(names, id) ? names[id] : undefined;
+    if (typeof name !== "string") bad(`The file index has no name for file ${id}`);
     const problem = checkFileName(name);
     if (problem) bad(`File name ${JSON.stringify(name)} ${problem}`);
+    // Case and Unicode form are ignored: on Windows and macOS one file would overwrite the other.
+    const folded = name.normalize("NFC").toLowerCase();
+    if (seen.has(folded)) bad(`Two files are both named ${JSON.stringify(name)}`);
+    seen.add(folded);
+    out[id] = name;
   }
-  return encryptFile(recipient, utf8.encode(JSON.stringify(index)));
+  return out;
+}
+
+export async function encryptIndex(recipient: string, files: FileEntry[], index: VaultIndex): Promise<EncryptedFile> {
+  const checked: VaultIndex = { names: checkNames(files, index.names), note: index.note };
+  return encryptFile(recipient, utf8.encode(JSON.stringify(checked)));
 }
 
 /** Let a device sign manifests for this vault. Needs the vault key; signing afterwards does not. */
@@ -109,11 +127,15 @@ export async function signManifest(
   certificate: DeviceCertificate,
   manifest: Manifest,
 ): Promise<string> {
-  const { version, created, index, files } = manifest;
-  const payload = JSON.stringify({ vault: vaultId(recipient), version, created, index, files });
-  parseManifest(payload, vaultId(recipient));
+  const vault = vaultId(recipient);
+  const certified = parseJson(certificate.payload, "The device certificate");
+  if (certified.vault !== vault || certified.device !== toBase64(device.publicKey)) {
+    bad("The certificate is for another device or vault");
+  }
+  // Only the parsed fields are signed, so nothing extra on the caller's objects ends up in plain text.
+  const payload = JSON.stringify({ vault, ...parseManifest(JSON.stringify({ ...manifest, vault }), vault) });
   const signature = toBase64(await sign(device, MANIFEST_CONTEXT, payload));
-  return `${JSON.stringify({ format: "luthen-vault-manifest-v1", payload, signature, certificate }, null, 2)}\n`;
+  return `${JSON.stringify({ format: "luthen-vault-manifest-v1", payload, signature, certificate: { payload: certificate.payload, signature: certificate.signature } }, null, 2)}\n`;
 }
 
 function parseEntry(v: unknown): FileEntry {
@@ -125,13 +147,18 @@ function parseEntry(v: unknown): FileEntry {
   return { id, size, sha256 };
 }
 
+const isIsoDate = (s: string): boolean => {
+  const d = new Date(s);
+  return !Number.isNaN(d.getTime()) && d.toISOString() === s;
+};
+
 function parseManifest(payload: string, vault: string): Manifest {
   const p = parseJson(payload, "The manifest");
   if (p.vault !== vault) bad("The manifest belongs to another vault");
   if (typeof p.version !== "number" || !Number.isSafeInteger(p.version) || p.version < 1) {
     bad("The manifest has an invalid version");
   }
-  if (typeof p.created !== "string" || Number.isNaN(Date.parse(p.created))) bad("The manifest has an invalid date");
+  if (typeof p.created !== "string" || !isIsoDate(p.created)) bad("The manifest has an invalid date");
   if (!Array.isArray(p.files)) bad("The manifest has no file list");
   const index = parseEntry(p.index);
   const files = p.files.map(parseEntry);
@@ -179,22 +206,9 @@ export async function decryptListed(key: VaultKey, entry: FileEntry, ciphertext:
   return decryptFromVault(key, ciphertext);
 }
 
-/** Decrypt the names, and check there is exactly one safe, distinct name for each file. */
 export async function readIndex(key: VaultKey, manifest: Manifest, ciphertext: Uint8Array): Promise<VaultIndex> {
   const text = new TextDecoder().decode(await decryptListed(key, manifest.index, ciphertext));
   const v = parseJson(text, "The file index");
   if (!isRecord(v.names) || (v.note !== undefined && typeof v.note !== "string")) bad("The file index is malformed");
-  const names: Record<string, string> = {};
-  const seen = new Set<string>();
-  for (const { id } of manifest.files) {
-    const name = Object.hasOwn(v.names, id) ? v.names[id] : undefined;
-    if (typeof name !== "string") bad(`The file index has no name for file ${id}`);
-    const problem = checkFileName(name);
-    if (problem) bad(`File name ${JSON.stringify(name)} ${problem}`);
-    // Compared without case: on Windows and macOS one would overwrite the other.
-    if (seen.has(name.toLowerCase())) bad(`Two files are both named ${JSON.stringify(name)}`);
-    seen.add(name.toLowerCase());
-    names[id] = name;
-  }
-  return { names, ...(v.note === undefined ? {} : { note: v.note }) };
+  return { names: checkNames(manifest.files, v.names), ...(v.note === undefined ? {} : { note: v.note }) };
 }

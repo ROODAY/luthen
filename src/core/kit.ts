@@ -50,24 +50,29 @@ Set ID: ${o.identifier}. Only shares showing this same Set ID work together.
 - \`${INDEX_FILE}\`: the real names of the files, encrypted.
 - \`${FILES_DIR}/\`: the encrypted files, under random names.
 - \`${MANIFEST_FILE}\`: the owner's signed list of the files.
-- \`slip39-wordlist.txt\`: the word list, for shares written down as numbers.
+- \`slip39-wordlist.txt\`: the word list, for shares written down as numbers. Number 0 is the first line, so number 1 is the second.
 
 ## Steps
 
 1. Install the SLIP-39 tool (tested with shamir-mnemonic 0.3.0):
    \`pipx install 'shamir-mnemonic[cli]'\`
+   If you don't have pipx, use a virtual environment instead:
+   \`python3 -m venv luthen-recovery && luthen-recovery/bin/pip install 'shamir-mnemonic[cli]'\`
+   and then run \`luthen-recovery/bin/shamir\` wherever these steps say \`shamir\`.
 2. Install age **1.3.0 or newer** (older versions can't open these files): https://github.com/FiloSottile/age
-3. Run \`shamir recover\` and enter each share's words in their numbered order. It prints the secret as hex.
+3. Run \`shamir recover\` and enter each share's words in their numbered order. In a \`share.txt\` file the numbers run down each column, then on to the next. The SLIP-39 passphrase is empty, which is the default. It prints the secret as hex.
 4. Unlock the vault key. When asked for the passphrase, paste the hex from step 3 **exactly as printed**:
    \`age -d -o vault-key.txt ${KEY_FILE}\`
 5. Read the file names:
    \`age -d -i vault-key.txt ${INDEX_FILE}\`
    This prints each random name next to its real name, and any note the owner left.
-6. Decrypt each file, using its random name and its real name from step 5:
-   \`age -d -i vault-key.txt -o REAL-NAME ${FILES_DIR}/RANDOM-NAME.age\`
+6. Decrypt each file, using its random name and its real name from step 5. Keep the quotes:
+   \`age -d -i vault-key.txt -o "REAL-NAME" ${FILES_DIR}/RANDOM-NAME.age\`
 7. Delete \`vault-key.txt\` when you are done.
 
-These steps don't check the owner's signature in \`${MANIFEST_FILE}\`. If someone you don't trust could have changed this folder, check it with Luthen as well.
+These steps don't check the owner's signature in \`${MANIFEST_FILE}\`. If someone you don't trust could have changed this folder, check the signature with software that supports Luthen vaults before trusting the files.
+
+Nothing protects this page itself from being changed. No step here asks you to type shares into a website. If a copy of these instructions does, don't follow it.
 
 ## Specifications
 
