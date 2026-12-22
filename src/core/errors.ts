@@ -5,7 +5,9 @@ export type ErrorCode =
   | "NOT_ENOUGH_SHARES"
   | "DECRYPT_FAILED"
   | "BAD_SCHEME"
-  | "TOO_LARGE";
+  | "TOO_LARGE"
+  | "BAD_VAULT_KEY"
+  | "BAD_MANIFEST";
 
 export class LuthenError extends Error {
   readonly code: ErrorCode;

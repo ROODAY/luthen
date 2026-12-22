@@ -9,6 +9,8 @@ export interface ShareFileInfo {
   fileName: string;
   created: Date;
   mnemonic: string;
+  /** Printed for yearly check-ins; unrelated to the words. */
+  checkCode?: string;
 }
 
 const ROWS = 11;
@@ -39,6 +41,7 @@ export function renderShareFile(info: ShareFileInfo): string {
     `Set ID:   ${info.identifier}`,
     `File:     ${info.fileName}`,
     `Created:  ${info.created.toISOString().slice(0, 10)}`,
+    ...(info.checkCode === undefined ? [] : [`Check code: ${info.checkCode} (safe to give for a check-in; the words below never are)`]),
     "",
     WORDS_BEGIN,
     ...wordLines,
