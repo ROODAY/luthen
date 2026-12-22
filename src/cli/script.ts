@@ -1,13 +1,14 @@
 // Entry for the luthen.mjs release asset (Node 22+ or Bun); the binaries use main.ts.
+import { readerGone } from "./io";
 import { main } from "./run";
 import { runtimeWarning } from "./runtime";
 
 const drain = (s: NodeJS.WriteStream) => new Promise<void>((ok) => s.write("", () => ok()));
 
-// A reader that closes early (`| head`) is not an error; open handles EPIPE in its write callback, but Node also emits it.
+// A reader that closes early (`| head`) is not an error; open handles that in its write callback, but Node also emits it.
 for (const s of [process.stdout, process.stderr]) {
   s.on("error", (e: NodeJS.ErrnoException) => {
-    if (e.code !== "EPIPE") throw e;
+    if (!readerGone(e)) throw e;
   });
 }
 
