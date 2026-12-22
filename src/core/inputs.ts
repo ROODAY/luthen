@@ -113,7 +113,7 @@ function takeKits(s: InputState, files: InputFile[]): InputFile[] {
   let rest = files;
   for (const m of files.filter(isManifest)) {
     const dir = m.name.slice(0, -MANIFEST_FILE.length);
-    const inside = rest.filter((f) => f.name.startsWith(dir) && isAge(f.bytes));
+    const inside = rest.filter((f) => f.name.startsWith(dir));
     const kitFiles = new Map<string, Uint8Array>();
     for (const f of inside) {
       const id = /^([0-9a-f]{32})\.age$/.exec(basename(f.name))?.[1];

@@ -116,7 +116,8 @@ export async function openCommand(argv: string[]): Promise<number> {
   }
 
   const kit = readKitDir(ageFile);
-  if (kit && outPath === "-") throw new UsageError("a vault kit holds several files; pass -o <new-folder>");
+  const needsFolder = "a vault kit holds several files; pass -o <new-folder>";
+  if (kit && outPath === "-") throw new UsageError(needsFolder);
   const ciphertext = kit ? kit.keyFile : await readInput(ageFile);
   const mnemonics = await loadShareFiles(shareFiles);
   await collect(mnemonics, (p) => p?.complete === true, true);
@@ -125,6 +126,7 @@ export async function openCommand(argv: string[]): Promise<number> {
     const answer = (await prompt(kit ? "Write the files to (new folder): " : "Write plaintext to (path, or - for stdout): "))?.trim();
     if (!answer) throw new Error("no output path given");
     outPath = answer;
+    if (kit && outPath === "-") throw new UsageError(needsFolder);
     if (outPath !== "-" && pathExists(outPath)) throw new Error(`${outPath} already exists; refusing to overwrite it`);
   }
 

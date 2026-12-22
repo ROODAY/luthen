@@ -34,7 +34,13 @@ export async function* kitContents(kit: Kit, opened: OpenedKit): AsyncGenerator<
   const saved = savedNames(opened.manifest.files.map((f) => opened.names[f.id]!));
   for (const [i, entry] of opened.manifest.files.entries()) {
     const name = saved[i]!;
-    const ciphertext = await kit.readFile(entry.id);
+    let ciphertext: Uint8Array | undefined;
+    try {
+      ciphertext = await kit.readFile(entry.id);
+    } catch (e) {
+      yield { name, problem: `its encrypted file (${entry.id}.age) could not be read: ${e instanceof Error ? e.message : String(e)}` };
+      continue;
+    }
     if (!ciphertext) {
       yield { name, problem: `its encrypted file (${entry.id}.age) is missing` };
       continue;
@@ -56,20 +62,38 @@ export const kitSummary = ({ manifest }: OpenedKit): string => {
   return `Signed list: version ${manifest.version}, ${manifest.created.slice(0, 10)}, ${n} file${n === 1 ? "" : "s"}`;
 };
 
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+// "__proto__" is not reserved by any system, but it cannot be an ordinary object key, so a zip would silently miss it.
+const RESERVED_NAME = /^((con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)|__proto__$)/i;
+/** Most systems allow 255 bytes; this leaves room for "_" and " (2)". */
+const MAX_NAME_BYTES = 240;
+
+const byteLength = (s: string): number => new TextEncoder().encode(s).length;
+
+function splitExtension(name: string): [stem: string, ext: string] {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && byteLength(name.slice(dot)) <= 20 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+}
+
+function shorten(name: string): string {
+  if (byteLength(name) <= MAX_NAME_BYTES) return name;
+  const [stem, ext] = splitExtension(name);
+  // By code point, so no character is cut in half.
+  const chars = [...stem].slice(0, MAX_NAME_BYTES);
+  while (byteLength(chars.join("") + ext) > MAX_NAME_BYTES) chars.pop();
+  return chars.join("") + ext;
+}
 
 /**
  * Names that every common system can store, still distinct. Characters Windows forbids, and invisible
- * ones that can disguise an extension, become "_".
+ * ones that can disguise an extension, become "_". Very long names are shortened.
  */
 export function savedNames(names: string[]): string[] {
   const taken = new Set<string>();
   return names.map((original) => {
-    let name = original.replace(/[<>:"|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/[. ]+$/, "_");
-    if (DEVICE_NAME.test(name)) name = `_${name}`;
+    let name = shorten(original).replace(/[<>:"|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/[. ]+$/, "_");
+    if (RESERVED_NAME.test(name)) name = `_${name}`;
     if (checkFileName(name)) name = "file";
-    const dot = name.lastIndexOf(".");
-    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    const [stem, ext] = splitExtension(name);
     for (let n = 2; taken.has(name.normalize("NFC").toLowerCase()); n++) name = `${stem} (${n})${ext}`;
     taken.add(name.normalize("NFC").toLowerCase());
     return name;

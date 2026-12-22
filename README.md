@@ -91,9 +91,21 @@ luthen verify bundle/share-1/secrets.txt.age -s bundle/share-1/share.txt -s bund
 
 Recovery never requires Luthen: see `RECOVERY.md` in any bundle.
 
+### Vault kits
+
+A vault holds several files that can change without new shares; the [format](docs/vault-format.md) is a draft. A vault kit is a folder with everything except the shares. Luthen can open kits, but no command creates them yet.
+
+```
+luthen verify kit -s alice/share.txt -s bob/share.txt
+luthen open kit -s alice/share.txt -s bob/share.txt -o recovered
+```
+
+Both check the owner's signature. `open` writes the files to a new folder; if some are missing or damaged it recovers the rest, names the ones it could not, and exits with status 1. Compare the version and date it prints with what you expect: a kit can be genuine but out of date. In the web app, add the kit's folder, or a zip of it, under Open or Verify.
+
 ## Security notes
 
-- Files are encrypted with symmetric cryptography only: a random 256-bit secret, split with SLIP-39, is the passphrase for age's scrypt mode, which encrypts with ChaCha20-Poly1305. No public-key cryptography (RSA, elliptic curves) protects the file, so Shor's algorithm does not apply. The age format uses a 128-bit key per file, which is the limit on the overall strength; no practical attack on it is known, classical or quantum.
+- `luthen seal` encrypts files with symmetric cryptography only: a random 256-bit secret, split with SLIP-39, is the passphrase for age's scrypt mode, which encrypts with ChaCha20-Poly1305. No public-key cryptography (RSA, elliptic curves) protects the file, so Shor's algorithm does not apply. The age format uses a 128-bit key per file, which is the limit on the overall strength; no practical attack on it is known, classical or quantum.
+- [Vault kits](#vault-kits) do use public-key cryptography. Their files are encrypted to an age hybrid key (ML-KEM-768 with X25519), designed to resist quantum computers as long as ML-KEM holds. The owner's signatures are Ed25519, which a quantum computer could forge; that would not reveal any files.
 - For sensitive files, use a [verified](#verify-a-release) release on an offline machine, not the hosted page. The hosted page blocks its own network access, but that block is part of the page: it does not help if the server sends a tampered page.
 - Require at least 2 shares, and store the holders' folders in different places. By default every folder contains the encrypted file, so enough holders together can open it without you; `--separate-ciphertext` changes that.
 - Holders can see the encrypted file's name, its size (unless `--pad` is used), the sealing date, the scheme and their own label.
