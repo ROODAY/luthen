@@ -4,6 +4,7 @@ export * from "./ed25519";
 export * from "./errors";
 export * from "./kit";
 export * from "./manifest";
+export * from "./openkit";
 export * from "./pad";
 export * from "./scheme";
 export * from "./sharefile";

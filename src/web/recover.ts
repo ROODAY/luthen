@@ -8,10 +8,13 @@ import {
   outputName,
   type InputFile,
   type InputState,
+  type LoadedKit,
   type Problem,
 } from "../core/inputs";
+import { kitContents, kitSummary, openKit } from "../core/openkit";
 import { decodeMnemonic } from "../core/slip39/mnemonic";
 import { open, progress, progressLine, verify } from "../core/vault";
+import { zipFiles } from "../core/zip";
 import {
   LARGE_FILE,
   download,
@@ -48,7 +51,7 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
     el(
       "p",
       { class: "hint" },
-      "or drop them here: the .age file, share.txt files, holder folders, or the zips Luthen made.",
+      "or drop them here: the .age file, share.txt files, holder folders, a vault kit folder, or a zip of any of these.",
     ),
   );
 
@@ -96,8 +99,12 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
   );
 
   function render(): void {
-    cipherInfo.textContent = state.ciphertext ? `Encrypted file: ${state.ciphertext.name}` : "No encrypted file yet";
-    largeWarn.hidden = !state.ciphertext || state.ciphertext.bytes.length <= LARGE_FILE;
+    const { ciphertext, kit } = state;
+    cipherInfo.textContent = kit
+      ? `Vault kit: ${kit.name} (${kit.files.size} encrypted file${kit.files.size === 1 ? "" : "s"})`
+      : ciphertext ? `Encrypted file: ${ciphertext.name}` : "No encrypted file yet";
+    const size = kit ? [...kit.files.values()].reduce((sum, b) => sum + b.length, 0) : (ciphertext?.bytes.length ?? 0);
+    largeWarn.hidden = size <= LARGE_FILE;
     shareList.replaceChildren(
       ...state.shares.map((s) => {
         const share = decodeMnemonic(s.mnemonic);
@@ -113,7 +120,7 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
 
     drop.classList.toggle("disabled", busy);
     for (const c of [picker, folderPicker, folderBtn, typed, addBtn, clearBtn]) c.disabled = busy;
-    const ready = !!state.ciphertext && (mode === "verify" ? !!p : !!p?.complete);
+    const ready = (!!ciphertext || !!kit) && (mode === "verify" ? !!p : !!p?.complete);
     action.disabled = busy || !ready;
   }
 
@@ -166,9 +173,46 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
     render();
   }
 
+  /** Checks a vault kit and, in the Open panel, saves its files as one zip. Returns the status text. */
+  async function runKit(kit: LoadedKit, mnemonics: string[]): Promise<string> {
+    const lines: string[] = [];
+    if (mode === "verify") {
+      const result = await verify(kit.keyFile, mnemonics);
+      lines.push(`${mnemonics.length} share${mnemonics.length === 1 ? "" : "s"} valid · set ${result.identifier} · ${progressLine(result)}`);
+      if (!result.complete) return lines[0]!;
+    }
+    const parts = { ...kit, readFile: async (id: string) => kit.files.get(id) };
+    const opened = await openKit(parts, mnemonics);
+    lines.push(kitSummary(opened));
+    const good: Record<string, Uint8Array> = {};
+    const problems: string[] = [];
+    let count = 0;
+    for await (const f of kitContents(parts, opened)) {
+      if ("problem" in f) problems.push(`Could not recover ${f.name}: ${f.problem}`);
+      else {
+        count++;
+        if (mode === "verify") f.bytes.fill(0);
+        else good[f.name] = f.bytes;
+      }
+    }
+    if (mode === "verify") lines.push(`${count} of ${opened.manifest.files.length} files can be recovered.`);
+    else if (count) {
+      const zip = zipFiles(good, new Date());
+      try {
+        download(zip, "vault-files.zip");
+      } finally {
+        for (const b of [zip, ...Object.values(good)]) b.fill(0);
+      }
+      lines.push(`Saved vault-files.zip with ${count} of ${opened.manifest.files.length} files.`);
+    }
+    if (problems.length) status.classList.add("error");
+    if (opened.note !== undefined && mode === "open") lines.push(`Note from the owner: ${opened.note}`);
+    return [...lines, ...problems].join("\n");
+  }
+
   async function run(): Promise<void> {
-    const { ciphertext, shares } = state;
-    if (busy || !ciphertext || !shares.length) return;
+    const { ciphertext, kit, shares } = state;
+    if (busy || !(ciphertext || kit) || !shares.length) return;
     const mnemonics = shares.map((s) => s.mnemonic);
     busy = true;
     render();
@@ -176,7 +220,9 @@ export function mountRecover(root: HTMLElement, mode: "verify" | "open"): void {
     say(status, "Working…");
     await nextPaint();
     try {
-      if (mode === "verify") {
+      if (kit) say(status, await runKit(kit, mnemonics));
+      else if (!ciphertext) return;
+      else if (mode === "verify") {
         const result = await verify(ciphertext.bytes, mnemonics);
         const n = mnemonics.length;
         const line = `${n} share${n === 1 ? "" : "s"} valid · set ${result.identifier} · ${progressLine(result)}`;

@@ -1,4 +1,5 @@
 import { LuthenError } from "./errors";
+import { INDEX_FILE, KEY_FILE, MANIFEST_FILE } from "./kit";
 import { normalizeShareInput } from "./sharefile";
 import { progress } from "./vault";
 import { isZip, unzipFiles } from "./zip";
@@ -18,8 +19,20 @@ export interface LoadedShare {
   source: string;
 }
 
+/** A vault kit gathered from a folder or zip. */
+export interface LoadedKit {
+  name: string;
+  keyFile: Uint8Array;
+  manifest: string;
+  index?: Uint8Array;
+  /** Encrypted files by ID. */
+  files: Map<string, Uint8Array>;
+}
+
 export interface InputState {
+  /** Only one of `ciphertext` and `kit` is ever set. */
   ciphertext?: InputFile;
+  kit?: LoadedKit;
   shares: LoadedShare[];
   problems: Problem[];
 }
@@ -55,7 +68,7 @@ function decodeText(bytes: Uint8Array): string {
 
 /** Working copy that classification mutates; `addFiles` and `addShareText` hand out a fresh one each call. */
 function copy(state: InputState): InputState {
-  return { ciphertext: state.ciphertext, shares: [...state.shares], problems: [...state.problems] };
+  return { ciphertext: state.ciphertext, kit: state.kit, shares: [...state.shares], problems: [...state.problems] };
 }
 
 /**
@@ -85,6 +98,44 @@ function addShare(s: InputState, text: string, source: string, onNotShare: "skip
   s.shares.push({ mnemonic, source });
 }
 
+function isManifest(f: InputFile): boolean {
+  if (basename(f.name) !== MANIFEST_FILE) return false;
+  try {
+    const format = (JSON.parse(decodeText(f.bytes)) as { format?: unknown } | null)?.format;
+    return typeof format === "string" && format.startsWith("luthen-vault-manifest-");
+  } catch {
+    return false;
+  }
+}
+
+/** Take vault kits out of files that arrived together; returns the files that belong to none. */
+function takeKits(s: InputState, files: InputFile[]): InputFile[] {
+  let rest = files;
+  for (const m of files.filter(isManifest)) {
+    const dir = m.name.slice(0, -MANIFEST_FILE.length);
+    const inside = rest.filter((f) => f.name.startsWith(dir) && isAge(f.bytes));
+    const kitFiles = new Map<string, Uint8Array>();
+    for (const f of inside) {
+      const id = /^([0-9a-f]{32})\.age$/.exec(basename(f.name))?.[1];
+      if (id) kitFiles.set(id, f.bytes);
+    }
+    const at = (name: string) => inside.find((f) => f.name === dir + name)?.bytes;
+    const [keyFile, index] = [at(KEY_FILE), at(INDEX_FILE)];
+    const used = new Set([m.bytes, keyFile, index, ...kitFiles.values()]);
+    rest = rest.filter((f) => !used.has(f.bytes));
+
+    const name = dir.replace(/\/$/, "") || "vault kit";
+    const manifest = decodeText(m.bytes);
+    if (!keyFile) s.problems.push({ name, message: `this vault kit is missing ${KEY_FILE}; add the whole folder or its zip` });
+    else if (s.ciphertext) {
+      s.problems.push({ name, message: `an encrypted file (${s.ciphertext.name}) is already loaded; clear it first` });
+    } else if (s.kit && (s.kit.manifest !== manifest || !sameBytes(s.kit.keyFile, keyFile))) {
+      s.problems.push({ name, message: `a different vault kit (${s.kit.name}) is already loaded; clear it first` });
+    } else s.kit = { name, keyFile, manifest, index: index ?? s.kit?.index, files: new Map([...(s.kit?.files ?? []), ...kitFiles]) };
+  }
+  return rest;
+}
+
 function classify(s: InputState, name: string, bytes: Uint8Array, depth: number, inZip: boolean): void {
   if (isZip(bytes)) {
     if (depth >= 2) return;
@@ -95,16 +146,18 @@ function classify(s: InputState, name: string, bytes: Uint8Array, depth: number,
       s.problems.push({ name, message: "could not read zip" });
       return;
     }
-    for (const entry of entries) {
-      const segments = entry.path.split("/");
+    const contents = takeKits(s, entries.map((e) => ({ name: `${name}/${e.path}`, bytes: e.bytes })));
+    for (const entry of contents) {
+      const segments = entry.name.slice(name.length + 1).split("/");
       const base = segments[segments.length - 1]!;
       if (segments.includes("__MACOSX") || base.startsWith("._")) continue;
-      classify(s, `${name}/${entry.path}`, entry.bytes, depth + 1, true);
+      classify(s, entry.name, entry.bytes, depth + 1, true);
     }
     return;
   }
   if (isAge(bytes)) {
-    if (!s.ciphertext) s.ciphertext = { name: basename(name), bytes };
+    if (s.kit) s.problems.push({ name, message: `a vault kit (${s.kit.name}) is already loaded; clear it first` });
+    else if (!s.ciphertext) s.ciphertext = { name: basename(name), bytes };
     else if (!sameBytes(s.ciphertext.bytes, bytes)) {
       s.problems.push({
         name,
@@ -119,7 +172,7 @@ function classify(s: InputState, name: string, bytes: Uint8Array, depth: number,
 
 export function addFiles(state: InputState, files: InputFile[]): InputState {
   const next = copy(state);
-  for (const f of files) classify(next, f.name, f.bytes, 0, false);
+  for (const f of takeKits(next, files)) classify(next, f.name, f.bytes, 0, false);
   return next;
 }
 
